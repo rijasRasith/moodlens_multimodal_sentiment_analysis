@@ -65,7 +65,7 @@ class GatingMechanism(nn.Module):
         
         # Apply face awareness to image gate
         if has_face is not None:
-            face_mask = has_face.float().view(-1, 1)
+            face_mask = has_face.float().view(-1, 1).to(image_gate.device)
             image_gate = image_gate * face_mask + (1 - face_mask) * 0.1  # Low weight for no-face
         
         # Fusion gate for relative importance

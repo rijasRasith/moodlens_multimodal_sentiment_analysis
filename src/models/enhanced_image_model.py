@@ -114,8 +114,8 @@ class EnhancedImageModel(nn.Module):
         
         # Handle zero embeddings for no-face images in multimodal setting
         if self.is_for_multimodal and has_face is not None:
-            # Create mask for images with faces
-            face_mask = has_face.float().view(batch_size, 1, 1, 1)
+            # Create mask for images with faces and move to same device as x
+            face_mask = has_face.float().view(batch_size, 1, 1, 1).to(x.device)
             x = x * face_mask  # Zero out images without faces
         
         # Extract features using ResNet50 backbone
@@ -129,7 +129,7 @@ class EnhancedImageModel(nn.Module):
             attention_weights = self.face_attention(processed_features)
             
             # Apply attention based on face presence
-            face_attention = has_face.float().view(batch_size, 1).expand_as(attention_weights)
+            face_attention = has_face.float().view(batch_size, 1).to(attention_weights.device).expand_as(attention_weights)
             attention_weights = attention_weights * face_attention + \
                               (1 - face_attention) * 0.5  # Neutral attention for no-face
             

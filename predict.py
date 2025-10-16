@@ -1,52 +1,158 @@
 """
-Prediction Demo - Multimodal Sentiment Analysis
-==============================================
+Production Prediction Interface - Multimodal Sentiment Analysis
+==============================================================
 
 Author: Rasith Novfal S
-Description: Demo script that compares text-only, image-only, and
-multimodal sentiment predictions to demonstrate fusion benefits.
+Description: Production-ready prediction interface for CelebA-trained
+multimodal sentiment analysis models with face-aware processing.
+
+Features:
+- Uses trained models from train_celeba_colab.py
+- Supports all 5 model variants
+- CelebA dataset compatible
+- Google Drive model loading
+- Face-aware processing
 """
 
 import torch
 from PIL import Image
 import matplotlib.pyplot as plt
 import numpy as np
+import argparse
+import os
 from transformers import DistilBertTokenizer
+import sys
 
-# Import our models
+# Import current model architecture
 from src.models.text_model import LightweightTextModel
-from src.models.image_model import LightweightImageModel, get_image_transforms
-from src.models.multimodal_model import LightweightMultimodalModel
+from src.models.enhanced_image_model import EnhancedImageModel
+from src.models.enhanced_multimodal_model import (
+    EnhancedMultimodalModel, 
+    TwoStageMultimodalModel,
+    create_enhanced_multimodal_models
+)
+from src.preprocessing.face_detection import detect_face_in_image
 
-class MultimodalPredictor:
-    def __init__(self, model_path='data/models/best_multimodal_model.pth', device='cpu'):
-        self.device = torch.device(device if torch.cuda.is_available() else 'cpu')
+class CelebAPredictor:
+    def __init__(self, model_dir='celeba_training_output/models', model_name='with_gating', device='auto'):
+        """
+        Initialize CelebA-trained multimodal predictor
+        
+        Args:
+            model_dir: Directory containing trained models
+            model_name: Model variant to use ('basic_fusion', 'with_gating', 'with_attention', 'full_enhanced', 'two_stage')
+            device: Device to use ('auto', 'cuda', 'cpu')
+        """
+        # Device setup
+        if device == 'auto':
+            self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        else:
+            self.device = torch.device(device)
+            
         self.sentiment_labels = {0: "Negative 😞", 1: "Neutral 😐", 2: "Positive 😊"}
+        self.model_name = model_name
         
-        # Initialize models
+        # Check for Google Drive path first (Colab environment)
+        self.model_dir = model_dir
+        if not os.path.exists(model_dir):
+            colab_path = '/content/drive/MyDrive/celeba_training_output/models'
+            if os.path.exists(colab_path):
+                self.model_dir = colab_path
+                print(f"🔗 Using Google Drive models: {colab_path}")
+            else:
+                print(f"⚠️ Model directory not found: {model_dir}")
+                print("💡 Please run training first: !python train_celeba_colab.py")
+        
+        # Initialize base models
         self.text_model = LightweightTextModel(num_classes=3, is_for_multimodal=True)
-        self.image_model = LightweightImageModel(num_classes=3, is_for_multimodal=True)
-        self.multimodal_model = LightweightMultimodalModel(
-            self.text_model, self.image_model, num_classes=3
-        )
+        self.image_model = EnhancedImageModel(num_classes=3, is_for_multimodal=True, face_aware=True)
         
-        # Load trained weights
-        try:
-            self.multimodal_model.load_state_dict(torch.load(model_path, map_location=self.device))
-            self.multimodal_model.to(self.device)
-            self.multimodal_model.eval()
-            print(f"✅ Model loaded from {model_path}")
-        except Exception as e:
-            print(f"❌ Could not load model from {model_path}: {e}")
-            print("💡 Please train the model first by running: python train_demo.py")
+        # Create all model variants
+        self.models = create_enhanced_multimodal_models(self.text_model, self.image_model, 3)
+        
+        # Load the specified model
+        self.load_model(model_name)
         
         # Initialize tokenizer and transforms
         self.tokenizer = DistilBertTokenizer.from_pretrained('distilbert-base-uncased')
-        self.image_transforms = get_image_transforms()
+        self.image_transforms = self._get_image_transforms()
+    
+    def _get_image_transforms(self):
+        """Get image transforms compatible with current implementation"""
+        import torchvision.transforms as transforms
+        return transforms.Compose([
+            transforms.Resize((224, 224)),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], 
+                               std=[0.229, 0.224, 0.225])
+        ])
+    
+    def load_model(self, model_name):
+        """Load a specific trained model"""
+        model_path = os.path.join(self.model_dir, f'{model_name}_best.pth')
+        
+        if not os.path.exists(model_path):
+            print(f"❌ Model file not found: {model_path}")
+            print("Available models:")
+            if os.path.exists(self.model_dir):
+                for file in os.listdir(self.model_dir):
+                    if file.endswith('_best.pth'):
+                        print(f"   - {file.replace('_best.pth', '')}")
+            return False
+            
+        try:
+            self.current_model = self.models[model_name]
+            state_dict = torch.load(model_path, map_location=self.device)
+            self.current_model.load_state_dict(state_dict)
+            self.current_model.to(self.device)
+            self.current_model.eval()
+            print(f"✅ Model loaded: {model_name} from {model_path}")
+            return True
+        except Exception as e:
+            print(f"❌ Error loading model {model_name}: {e}")
+            return False
+    
+    def predict_multimodal(self, text, image_path):
+        """Predict sentiment using both text and image with face detection"""
+        # Encode text
+        encoded = self.tokenizer(
+            text, padding=True, truncation=True, max_length=128, return_tensors='pt'
+        )
+        input_ids = encoded['input_ids'].to(self.device)
+        attention_mask = encoded['attention_mask'].to(self.device)
+        
+        # Load and preprocess image
+        image = Image.open(image_path).convert('RGB')
+        image_tensor = self.image_transforms(image).unsqueeze(0).to(self.device)
+        
+        # Detect face in image
+        has_face = detect_face_in_image(np.array(image))
+        has_face_tensor = torch.tensor([has_face], dtype=torch.bool).to(self.device)
+        
+        with torch.no_grad():
+            if hasattr(self.current_model, 'forward'):
+                outputs = self.current_model(input_ids, attention_mask, image_tensor, has_face_tensor)
+                
+                # Handle different output formats
+                if isinstance(outputs, dict):
+                    logits = outputs['logits']
+                else:
+                    logits = outputs
+                    
+                probabilities = torch.softmax(logits, dim=1)
+                probabilities = probabilities.cpu().numpy()[0]
+                predicted_class = np.argmax(probabilities)
+            else:
+                print("❌ Model not properly loaded")
+                return None, None
+        
+        return predicted_class, probabilities
     
     def predict_text_only(self, text):
-        """Predict sentiment using only text"""
-        text_model = LightweightTextModel(num_classes=3, is_for_multimodal=False)
+        """Predict sentiment using only text (for comparison)"""
+        standalone_text_model = LightweightTextModel(num_classes=3, is_for_multimodal=False)
+        standalone_text_model.to(self.device)
+        standalone_text_model.eval()
         
         # Encode text
         encoded = self.tokenizer(
@@ -56,151 +162,185 @@ class MultimodalPredictor:
         attention_mask = encoded['attention_mask'].to(self.device)
         
         with torch.no_grad():
-            outputs = text_model(input_ids, attention_mask)
-            probabilities = outputs.cpu().numpy()[0]
+            outputs = standalone_text_model(input_ids, attention_mask)
+            probabilities = torch.softmax(outputs, dim=1)
+            probabilities = probabilities.cpu().numpy()[0]
             predicted_class = np.argmax(probabilities)
         
         return predicted_class, probabilities
     
     def predict_image_only(self, image_path):
-        """Predict sentiment using only image"""
-        image_model = LightweightImageModel(num_classes=3, is_for_multimodal=False)
+        """Predict sentiment using only image (for comparison)"""
+        standalone_image_model = EnhancedImageModel(num_classes=3, is_for_multimodal=False, face_aware=True)
+        standalone_image_model.to(self.device)
+        standalone_image_model.eval()
         
         # Load and preprocess image
         image = Image.open(image_path).convert('RGB')
         image_tensor = self.image_transforms(image).unsqueeze(0).to(self.device)
         
+        # Detect face in image
+        has_face = detect_face_in_image(np.array(image))
+        has_face_tensor = torch.tensor([has_face], dtype=torch.bool).to(self.device)
+        
         with torch.no_grad():
-            outputs = image_model(image_tensor)
-            probabilities = outputs.cpu().numpy()[0]
+            outputs = standalone_image_model(image_tensor, has_face_tensor)
+            probabilities = torch.softmax(outputs, dim=1)
+            probabilities = probabilities.cpu().numpy()[0]
             predicted_class = np.argmax(probabilities)
         
         return predicted_class, probabilities
     
-    def predict_multimodal(self, text, image_path):
-        """Predict sentiment using both text and image"""
-        # Encode text
-        encoded = self.tokenizer(
-            text, padding=True, truncation=True, max_length=128, return_tensors='pt'
+    def predict_single(self, text, image_path):
+        """Simple prediction interface - returns best prediction"""
+        pred_class, probs = self.predict_multimodal(text, image_path)
+        if pred_class is not None:
+            confidence = probs[pred_class]
+            sentiment = self.sentiment_labels[pred_class]
+            return {
+                'prediction': sentiment,
+                'confidence': float(confidence),
+                'class': int(pred_class),
+                'probabilities': {
+                    'negative': float(probs[0]),
+                    'neutral': float(probs[1]), 
+                    'positive': float(probs[2])
+                },
+                'model_used': self.model_name
+            }
+        return None
+    
+    def compare_models(self, text, image_path):
+        """Compare all available model variants"""
+        print(f"\n🔍 Comparing all models on:")
+        print(f"   📝 Text: \"{text}\"")
+        print(f"   🖼️ Image: {os.path.basename(image_path)}")
+        print("=" * 60)
+        
+        results = {}
+        
+        # Test each model variant
+        for model_name in ['basic_fusion', 'with_gating', 'with_attention', 'full_enhanced', 'two_stage']:
+            if self.load_model(model_name):
+                pred_class, probs = self.predict_multimodal(text, image_path)
+                if pred_class is not None:
+                    confidence = probs[pred_class]
+                    sentiment = self.sentiment_labels[pred_class]
+                    results[model_name] = {
+                        'prediction': sentiment,
+                        'confidence': confidence,
+                        'class': pred_class
+                    }
+                    print(f"🤖 {model_name:15}: {sentiment} (conf: {confidence:.3f})")
+        
+        return results
+
+def main():
+    """Main command-line interface"""
+    parser = argparse.ArgumentParser(description='CelebA Multimodal Sentiment Analysis Prediction')
+    parser.add_argument('--text', '-t', type=str, required=True,
+                        help='Text caption to analyze')
+    parser.add_argument('--image', '-i', type=str, required=True,
+                        help='Path to image file')
+    parser.add_argument('--model', '-m', type=str, default='with_gating',
+                        choices=['basic_fusion', 'with_gating', 'with_attention', 'full_enhanced', 'two_stage'],
+                        help='Model variant to use (default: with_gating - best performing)')
+    parser.add_argument('--model_dir', type=str, default='celeba_training_output/models',
+                        help='Directory containing trained models')
+    parser.add_argument('--device', type=str, default='auto',
+                        choices=['auto', 'cuda', 'cpu'],
+                        help='Device to use for inference')
+    parser.add_argument('--compare', action='store_true',
+                        help='Compare all model variants')
+    
+    args = parser.parse_args()
+    
+    # Validate inputs
+    if not os.path.exists(args.image):
+        print(f"❌ Image file not found: {args.image}")
+        return
+    
+    print("🎭 CelebA Multimodal Sentiment Analysis")
+    print("="*60)
+    print(f"📝 Text: \"{args.text}\"")
+    print(f"🖼️ Image: {args.image}")
+    print(f"🤖 Model: {args.model}")
+    print("="*60)
+    
+    try:
+        # Initialize predictor
+        predictor = CelebAPredictor(
+            model_dir=args.model_dir,
+            model_name=args.model,
+            device=args.device
         )
-        input_ids = encoded['input_ids'].to(self.device)
-        attention_mask = encoded['attention_mask'].to(self.device)
         
-        # Load and preprocess image
-        image = Image.open(image_path).convert('RGB')
-        image_tensor = self.image_transforms(image).unsqueeze(0).to(self.device)
-        
-        with torch.no_grad():
-            outputs = self.multimodal_model(input_ids, attention_mask, image_tensor)
-            probabilities = outputs.cpu().numpy()[0]
-            predicted_class = np.argmax(probabilities)
-        
-        return predicted_class, probabilities
-    
-    def visualize_prediction(self, text, image_path):
-        """Visualize predictions from all three approaches"""
-        # Get predictions
-        text_pred, text_probs = self.predict_text_only(text)
-        image_pred, image_probs = self.predict_image_only(image_path)
-        multimodal_pred, multimodal_probs = self.predict_multimodal(text, image_path)
-        
-        # Create visualization
-        fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(15, 10))
-        
-        # Display image
-        image = Image.open(image_path)
-        ax1.imshow(image)
-        ax1.set_title('Input Image')
-        ax1.axis('off')
-        
-        # Display text
-        ax2.text(0.1, 0.5, f'Input Text:\n"{text}"', transform=ax2.transAxes, 
-                fontsize=12, verticalalignment='center', wrap=True)
-        ax2.set_title('Input Text')
-        ax2.axis('off')
-        
-        # Probability comparison
-        labels = ['Negative', 'Neutral', 'Positive']
-        x = np.arange(len(labels))
-        width = 0.25
-        
-        ax3.bar(x - width, text_probs, width, label='Text Only', alpha=0.8)
-        ax3.bar(x, image_probs, width, label='Image Only', alpha=0.8)
-        ax3.bar(x + width, multimodal_probs, width, label='Multimodal', alpha=0.8)
-        
-        ax3.set_xlabel('Sentiment')
-        ax3.set_ylabel('Probability')
-        ax3.set_title('Sentiment Predictions Comparison')
-        ax3.set_xticks(x)
-        ax3.set_xticklabels(labels)
-        ax3.legend()
-        ax3.grid(True, alpha=0.3)
-        
-        # Summary
-        summary_text = f"""
-Prediction Results:
-        
-Text Only: {self.sentiment_labels[text_pred]} 
-(Confidence: {text_probs[text_pred]:.3f})
-
-Image Only: {self.sentiment_labels[image_pred]} 
-(Confidence: {image_probs[image_pred]:.3f})
-
-Multimodal: {self.sentiment_labels[multimodal_pred]} 
-(Confidence: {multimodal_probs[multimodal_pred]:.3f})
-        """
-        
-        ax4.text(0.1, 0.5, summary_text, transform=ax4.transAxes, 
-                fontsize=11, verticalalignment='center')
-        ax4.set_title('Prediction Summary')
-        ax4.axis('off')
-        
-        plt.tight_layout()
-        plt.savefig('results/prediction_results.png', dpi=300, bbox_inches='tight')
-        plt.show()
-        
-        return {
-            'text_only': (text_pred, text_probs),
-            'image_only': (image_pred, image_probs),
-            'multimodal': (multimodal_pred, multimodal_probs)
-        }
-
-def demo_predictions():
-    """Run demo predictions on sample data"""
-    print("🎭 Multimodal Sentiment Analysis Demo")
-    print("=" * 50)
-    
-    predictor = MultimodalPredictor()
-    
-    # Find a sample image from Flickr8k
-    import os
-    sample_dir = "data/flickr8k/images"
-    if os.path.exists(sample_dir):
-        images = [f for f in os.listdir(sample_dir) if f.endswith('.jpg')]
-        if images:
-            sample_image = os.path.join(sample_dir, images[0])
-            sample_texts = [
-                "A happy child playing in the park",
-                "This looks really sad and depressing", 
-                "Just a normal everyday scene"
-            ]
-            
-            print(f"🖼️ Using sample image: {images[0]}")
-            
-            for i, text in enumerate(sample_texts):
-                print(f"\n📝 Demo {i+1}: {text}")
-                results = predictor.visualize_prediction(text, sample_image)
-                
-                print("Results:")
-                for method, (pred, probs) in results.items():
-                    confidence = probs[pred]
-                    sentiment = predictor.sentiment_labels[pred]
-                    print(f"   {method.title()}: {sentiment} ({confidence:.3f})")
+        if args.compare:
+            # Compare all models
+            predictor.compare_models(args.text, args.image)
         else:
-            print("❌ No images found in Flickr8k directory")
+            # Single prediction
+            result = predictor.predict_single(args.text, args.image)
+            
+            if result:
+                print(f"\n🎯 PREDICTION RESULT:")
+                print(f"   Sentiment: {result['prediction']}")
+                print(f"   Confidence: {result['confidence']:.3f}")
+                print(f"   Model Used: {result['model_used']}")
+                print(f"\n📊 Probability Breakdown:")
+                for sentiment, prob in result['probabilities'].items():
+                    print(f"   {sentiment.title()}: {prob:.3f}")
+            else:
+                print("❌ Prediction failed")
+                
+    except Exception as e:
+        print(f"❌ Error during prediction: {e}")
+        print("\n💡 Troubleshooting:")
+        print("1. Ensure models are trained: !python train_celeba_colab.py")
+        print("2. Check model directory path")
+        print("3. Verify image file exists and is readable")
+
+def demo():
+    """Quick demo with sample data"""
+    print("🎭 CelebA Prediction Demo")
+    print("="*50)
+    
+    # Sample data
+    sample_texts = [
+        "A beautiful woman smiling brightly",
+        "This person looks sad and depressed",
+        "A neutral portrait photo"
+    ]
+    
+    # Check for CelebA sample images
+    celeba_dir = "data/celeba/sample_images"
+    if os.path.exists(celeba_dir):
+        images = [f for f in os.listdir(celeba_dir) if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
+        if images:
+            sample_image = os.path.join(celeba_dir, images[0])
+            
+            try:
+                predictor = CelebAPredictor()
+                
+                for text in sample_texts:
+                    print(f"\n📝 Testing: \"{text}\"")
+                    result = predictor.predict_single(text, sample_image)
+                    if result:
+                        print(f"   🎯 Prediction: {result['prediction']} (conf: {result['confidence']:.3f})")
+                    
+            except Exception as e:
+                print(f"❌ Demo failed: {e}")
+                print("💡 Run training first: !python train_celeba_colab.py")
+        else:
+            print("❌ No sample images found")
     else:
-        print("❌ Flickr8k directory not found")
-        print("💡 Please ensure you have placed the Flickr8k data correctly")
+        print("❌ CelebA sample directory not found")
+        print(f"💡 Expected: {celeba_dir}")
 
 if __name__ == "__main__":
-    demo_predictions()
+    if len(sys.argv) == 1:
+        # No arguments - run demo
+        demo()
+    else:
+        # Arguments provided - run main CLI
+        main()

@@ -28,8 +28,8 @@ import json
 import os
 
 from src.models.text_model import LightweightTextModel
-from src.models.image_model import LightweightImageModel, get_image_transforms
-from src.models.multimodal_model import LightweightMultimodalModel
+from src.models.enhanced_image_model import EnhancedImageModel, get_enhanced_image_transforms
+from src.models.enhanced_multimodal_model import EnhancedMultimodalModel
 from transformers import DistilBertTokenizer
 
 # Initialize Flask app
@@ -38,20 +38,21 @@ CORS(app)
 
 # Global variables
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-MODEL_PATH = 'data/models/best_multimodal_model.pth'
+MODEL_PATH = 'celeba_training_output/models/full_enhanced_best.pth'  # Updated for CelebA models
 sentiment_labels = {0: "negative", 1: "neutral", 2: "positive"}
 
 # Initialize models and tokenizer
-print("🚀 Initializing Multimodal Sentiment Analysis Demo")
+print("🚀 Initializing CelebA-Trained Multimodal Sentiment Analysis Demo")
 print(f"📱 Device: {DEVICE}")
+print(f"🎭 Optimized for face-centric sentiment analysis (CelebA-trained)")
 
 tokenizer = DistilBertTokenizer.from_pretrained('distilbert-base-uncased')
-image_transforms = get_image_transforms()
+image_transforms = get_enhanced_image_transforms()
 
-# Initialize models
+# Initialize enhanced models for CelebA
 text_model = LightweightTextModel(num_classes=3, is_for_multimodal=True)
-image_model = LightweightImageModel(num_classes=3, is_for_multimodal=True) 
-multimodal_model = LightweightMultimodalModel(text_model, image_model, num_classes=3)
+image_model = EnhancedImageModel(num_classes=3, is_for_multimodal=True, face_aware=True) 
+multimodal_model = EnhancedMultimodalModel(text_model, image_model, num_classes=3)
 
 # Load trained weights if available
 try:
@@ -68,7 +69,7 @@ except Exception as e:
 
 # Initialize standalone models for individual predictions
 text_model_standalone = LightweightTextModel(num_classes=3, is_for_multimodal=False).to(DEVICE)
-image_model_standalone = LightweightImageModel(num_classes=3, is_for_multimodal=False).to(DEVICE)
+image_model_standalone = EnhancedImageModel(num_classes=3, is_for_multimodal=False, face_aware=True).to(DEVICE)
 
 print("🎯 Demo server ready!")
 

@@ -28,24 +28,26 @@ import torchvision.transforms as transforms
 from collections import Counter
 
 class EnhancedMultimodalDataset(Dataset):
-    def __init__(self, flickr_path, mode='multimodal', max_samples=None, 
-                 image_size=224, max_text_length=128, use_face_filtering=True,
-                 text_augmentation=True, balance_classes=True):
+    def __init__(self, dataset_path, mode='multimodal', max_samples=None, 
+                 image_size=224, max_text_length=128, use_face_filtering=False,
+                 text_augmentation=True, balance_classes=True, colab_mode=True):
         """
-        Enhanced multimodal dataset with face detection integration
+        Enhanced multimodal dataset with CelebA integration
         
         Args:
-            flickr_path: path to flickr8k folder
+            dataset_path: path to dataset folder (celeba)
             mode: 'multimodal', 'text_only', 'face_only'
             max_samples: maximum number of samples to use
             image_size: size to resize images
             max_text_length: maximum text sequence length
-            use_face_filtering: whether to use face detection results
+            use_face_filtering: whether to use face detection results (disabled for CelebA)
             text_augmentation: whether to apply text cleaning/augmentation
             balance_classes: whether to balance sentiment classes
+            colab_mode: whether running in Google Colab (affects image path)
         """
         
-        self.flickr_path = flickr_path
+        self.dataset_path = dataset_path
+        self.colab_mode = colab_mode
         self.mode = mode
         self.image_size = image_size
         self.max_text_length = max_text_length
@@ -53,8 +55,8 @@ class EnhancedMultimodalDataset(Dataset):
         self.text_augmentation = text_augmentation
         self.balance_classes = balance_classes
         
-        # Load data based on mode and face filtering
-        self.df = self._load_dataset()
+        # Load CelebA dataset
+        self.df = self._load_celeba_dataset()
         
         # Apply text preprocessing
         if self.text_augmentation:
@@ -86,38 +88,22 @@ class EnhancedMultimodalDataset(Dataset):
         if self.use_face_filtering and 'has_face' in self.df.columns:
             print(f"👤 Face samples: {self.df['has_face'].sum()}, No-face: {(~self.df['has_face']).sum()}")
     
-    def _load_dataset(self):
-        """Load dataset based on mode and face filtering settings"""
+    def _load_celeba_dataset(self):
+        """Load CelebA dataset from captions file"""
         
-        if self.use_face_filtering:
-            # Try to load face-filtered datasets
-            face_file = os.path.join(self.flickr_path, 'face_dataset.csv')
-            no_face_file = os.path.join(self.flickr_path, 'no_face_dataset.csv')
-            
-            if os.path.exists(face_file) and os.path.exists(no_face_file):
-                face_df = pd.read_csv(face_file)
-                no_face_df = pd.read_csv(no_face_file)
-                
-                if self.mode == 'face_only':
-                    return face_df
-                elif self.mode == 'text_only':
-                    return no_face_df
-                else:  # multimodal
-                    # Combine both, but mark which have faces
-                    face_df['has_face'] = True
-                    no_face_df['has_face'] = False
-                    return pd.concat([face_df, no_face_df], ignore_index=True)
-            else:
-                print("⚠️ Face-filtered datasets not found. Run face detection preprocessing first.")
+        # Load CelebA captions
+        captions_file = os.path.join(self.dataset_path, 'celeba_captions.txt')
+        if not os.path.exists(captions_file):
+            raise FileNotFoundError(f"CelebA captions file not found: {captions_file}")
         
-        # Fallback: load original dataset
-        captions_file = os.path.join(self.flickr_path, 'captions.txt')
+        print(f"📂 Loading CelebA dataset from {captions_file}")
         df = pd.read_csv(captions_file)
         
-        # Take first caption per image
-        df = df.groupby('image').first().reset_index()
-        df['has_face'] = True  # Assume all have faces if no filtering
+        # CelebA images all have faces, so set has_face=True for all
+        df['has_face'] = True
+        df['face_confidence'] = 1.0  # High confidence since all CelebA images contain faces
         
+        print(f"✅ Loaded {len(df)} CelebA image-caption pairs")
         return df
     
     def _clean_text(self, text):
@@ -164,27 +150,30 @@ class EnhancedMultimodalDataset(Dataset):
         """Enhanced sentiment assignment with more sophisticated rules"""
         caption_lower = caption.lower()
         
-        # Expanded keyword lists
+        # CelebA-focused keyword lists for face-centric sentiment analysis
         positive_words = [
-            'happy', 'smile', 'smiling', 'joy', 'joyful', 'fun', 'funny', 'play', 'playing',
-            'beautiful', 'pretty', 'sunny', 'bright', 'colorful', 'laughing', 'laugh',
-            'jumping', 'running', 'children', 'child', 'dog', 'dogs', 'cute', 'love',
-            'loving', 'cheerful', 'excited', 'celebrating', 'celebration', 'party',
-            'wedding', 'birthday', 'vacation', 'beach', 'swimming', 'dancing', 'dance'
+            'smile', 'smiling', 'happy', 'cheerful', 'laughing', 'laugh', 'grinning',
+            'beautiful', 'pretty', 'attractive', 'gorgeous', 'stunning', 'lovely',
+            'bright', 'radiant', 'glowing', 'vibrant', 'charming', 'elegant',
+            'joyful', 'pleased', 'delighted', 'content', 'excited', 'enthusiastic',
+            'confident', 'glamorous', 'stylish', 'fashionable', 'chic'
         ]
         
         negative_words = [
-            'sad', 'crying', 'cry', 'dark', 'alone', 'lonely', 'empty', 'broken', 'dirty',
-            'old', 'abandoned', 'fight', 'fighting', 'angry', 'mad', 'storm', 'rain',
-            'stormy', 'gloomy', 'depressed', 'upset', 'worried', 'scared', 'fear',
-            'dangerous', 'accident', 'injured', 'sick', 'tired', 'exhausted'
+            'frowning', 'sad', 'angry', 'upset', 'worried', 'concerned', 'serious',
+            'stern', 'tired', 'exhausted', 'stressed', 'tense', 'anxious',
+            'disappointed', 'unhappy', 'gloomy', 'somber', 'melancholy',
+            'frustrated', 'annoyed', 'irritated', 'bothered', 'troubled',
+            'weary', 'fatigued', 'drained', 'sullen', 'moody'
         ]
         
-        # Neutral/descriptive words that don't indicate sentiment
+        # Neutral/descriptive words for CelebA attributes
         neutral_indicators = [
-            'sitting', 'standing', 'walking', 'wearing', 'holding', 'looking',
-            'white', 'black', 'red', 'blue', 'green', 'yellow', 'man', 'woman',
-            'person', 'people', 'street', 'building', 'car', 'tree', 'grass'
+            'wearing', 'holding', 'looking', 'posing', 'facing', 'staring',
+            'young', 'old', 'male', 'female', 'man', 'woman', 'person', 'actor',
+            'black', 'white', 'brown', 'blonde', 'red', 'hair', 'eyes',
+            'jacket', 'dress', 'shirt', 'glasses', 'hat', 'makeup',
+            'camera', 'picture', 'photo', 'portrait', 'closeup', 'headshot'
         ]
         
         # Count occurrences with weighted scoring
@@ -281,8 +270,18 @@ class EnhancedMultimodalDataset(Dataset):
     def __getitem__(self, idx):
         row = self.df.iloc[idx]
         
-        # Load and process image
-        image_path = os.path.join(self.flickr_path, 'Images', row['image'])
+        # Load and process image - handle both local and Colab paths
+        if self.colab_mode:
+            # In Colab, images are at /content/img_align_celeba/
+            image_path = os.path.join('/content/img_align_celeba', row['image'])
+        else:
+            # Local development - check if sample_images exists
+            sample_path = os.path.join(self.dataset_path, 'sample_images', row['image'])
+            if os.path.exists(sample_path):
+                image_path = sample_path
+            else:
+                # Default path (might not exist in development)
+                image_path = os.path.join(self.dataset_path, 'Images', row['image'])
         
         try:
             image = Image.open(image_path).convert('RGB')
@@ -333,19 +332,20 @@ class EnhancedMultimodalDataset(Dataset):
             'face_confidence': row.get('face_confidence', 0.0)
         }
 
-def create_enhanced_dataloaders(flickr_path, batch_size=16, test_split=0.2, 
-                               max_samples=None, use_face_filtering=True,
-                               balance_classes=True):
+def create_enhanced_dataloaders(dataset_path, batch_size=16, test_split=0.2, 
+                               max_samples=None, use_face_filtering=False,
+                               balance_classes=True, colab_mode=True):
     """
-    Create enhanced train and test dataloaders with all improvements
+    Create enhanced train and test dataloaders for CelebA dataset
     
     Args:
-        flickr_path: path to Flickr8k dataset
+        dataset_path: path to CelebA dataset folder
         batch_size: batch size for dataloaders
         test_split: fraction of data for testing
         max_samples: maximum samples to use
-        use_face_filtering: whether to use face detection filtering
+        use_face_filtering: whether to use face detection filtering (disabled for CelebA)
         balance_classes: whether to balance classes in training
+        colab_mode: whether running in Google Colab
         
     Returns:
         tuple: (train_loader, test_loader, dataset)
@@ -354,11 +354,12 @@ def create_enhanced_dataloaders(flickr_path, batch_size=16, test_split=0.2,
     
     # Create full dataset
     dataset = EnhancedMultimodalDataset(
-        flickr_path, 
+        dataset_path, 
         mode='multimodal',
         max_samples=max_samples,
         use_face_filtering=use_face_filtering,
-        balance_classes=balance_classes
+        balance_classes=balance_classes,
+        colab_mode=colab_mode
     )
     
     # Split into train/test
