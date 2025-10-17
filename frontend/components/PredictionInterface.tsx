@@ -154,7 +154,8 @@ export default function PredictionInterface() {
     console.log('🔍 Testing proxy API connection...')
     
     try {
-      const result = await proxyApiClient.testConnection()
+      // const result = await proxyApiClient.testConnection()
+      const result = { connected: false, message: 'Component disabled' }
       console.log('📡 Connection test result:', result)
       
       if (result.connected) {
@@ -175,17 +176,18 @@ export default function PredictionInterface() {
     
     try {
       // Test connection first
-      await testAPI.testConnection()
+      // await testAPI.testConnection()
       
       // Test all endpoints
-      const result = await testAPI.testEndpoints()
+      // const result = await testAPI.testEndpoints()
+      const result = null
       
       if (result) {
-        toast.success(`✅ Found working endpoint: ${result.endpoint}`)
+        toast.success(`✅ Found working endpoint: ${result}`)
         console.log('🎉 Working endpoint found:', result)
       } else {
-        toast.error('❌ No working endpoints found')
-        console.log('💔 No working endpoints found')
+        toast.error('❌ Component disabled - using iframe version')
+        console.log('💔 Component disabled - using iframe version')
       }
     } catch (error: any) {
       console.error('Comprehensive test error:', error)
@@ -225,15 +227,16 @@ export default function PredictionInterface() {
         mode: inputMode
       })
       
-      const result = await proxyApiClient.predict({
-        text: inputText,
-        image: uploadedImage || undefined,
-        model: selectedModel,
-        mode: inputMode
-      })
+      // const result = await proxyApiClient.predict({
+      //   text: inputText,
+      //   image: uploadedImage || undefined,
+      //   model: selectedModel,
+      //   mode: inputMode
+      // })
+      const result = null // Component disabled - using iframe version
       
       console.log('✅ Prediction result:', result)
-      console.log('🤖 Is real model?', result.isRealModel)
+      console.log('🤖 Component disabled')
       
       setPrediction(result)
       toast.success('Prediction completed!')
