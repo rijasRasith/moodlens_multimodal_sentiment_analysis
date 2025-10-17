@@ -45,9 +45,5 @@
         }
       ]
     }
-  ],
-  "env": {
-    "NEXT_PUBLIC_API_URL": "@next_public_api_url",
-    "NEXT_PUBLIC_HF_SPACE_URL": "@next_public_hf_space_url"
-  }
+  ]
 }
