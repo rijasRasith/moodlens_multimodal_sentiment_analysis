@@ -4,8 +4,7 @@
 
 import { useState, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { proxyApiClient } from '../lib/api_proxy'
-import { testAPI } from '../lib/api_simple_test'
+// Note: API imports removed as this component is not used (replaced with iframe version)
 import { useDropzone } from 'react-dropzone'
 import { 
   Upload, 
