@@ -18,8 +18,12 @@ Features:
 import torch
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use('Agg')  # Use non-interactive backend for Colab
 import matplotlib.pyplot as plt
 import seaborn as sns
+import os
+import json
 from sklearn.metrics import (
     classification_report, confusion_matrix, f1_score,
     precision_score, recall_score, accuracy_score,
@@ -361,9 +365,9 @@ class ComprehensiveEvaluator:
         # 3. Per-class Performance
         class_metrics = results['class_metrics']
         classes = self.class_names
-        precisions = [class_metrics[cls.lower()]['precision'] for cls in classes]
-        recalls = [class_metrics[cls.lower()]['recall'] for cls in classes]
-        f1s = [class_metrics[cls.lower()]['f1-score'] for cls in classes]
+        precisions = [class_metrics.get(cls.lower(), {}).get('precision', 0) for cls in classes]
+        recalls = [class_metrics.get(cls.lower(), {}).get('recall', 0) for cls in classes]
+        f1s = [class_metrics.get(cls.lower(), {}).get('f1-score', 0) for cls in classes]
         
         x = np.arange(len(classes))
         width = 0.25
@@ -506,6 +510,188 @@ class ComprehensiveEvaluator:
         
         print(f"\n{'='*60}")
     
+    def save_results(self, model_name, results_dir, save_visualizations=True):
+        """
+        Save comprehensive evaluation results to files
+        
+        Args:
+            model_name: name of the model
+            results_dir: directory to save results
+            save_visualizations: whether to save visualization plots
+        """
+        
+        if model_name not in self.results:
+            print(f"No results found for {model_name}")
+            return
+        
+        # Create results directory if it doesn't exist
+        os.makedirs(results_dir, exist_ok=True)
+        
+        results = self.results[model_name]
+        safe_model_name = model_name.lower().replace(" ", "_").replace("/", "_")
+        
+        # 1. Save detailed JSON results
+        json_path = os.path.join(results_dir, f"{safe_model_name}_detailed_results.json")
+        
+        # Prepare JSON-serializable results
+        json_results = {}
+        for key, value in results.items():
+            if key == 'confusion_matrices':
+                # Convert numpy arrays to lists
+                json_results[key] = {}
+                for cm_name, cm in value.items():
+                    if hasattr(cm, 'tolist'):
+                        json_results[key][cm_name] = cm.tolist()
+                    else:
+                        json_results[key][cm_name] = cm
+            else:
+                json_results[key] = value
+        
+        with open(json_path, 'w') as f:
+            json.dump(json_results, f, indent=2, default=str)
+        
+        print(f"📄 Detailed results saved: {json_path}")
+        
+        # 2. Save summary CSV
+        csv_path = os.path.join(results_dir, f"{safe_model_name}_summary.csv")
+        summary_data = []
+        
+        # Overall metrics
+        overall = results['overall_metrics']
+        for metric, value in overall.items():
+            summary_data.append({
+                'Model': model_name,
+                'Category': 'Overall',
+                'Metric': metric,
+                'Value': value
+            })
+        
+        # Per-class metrics
+        if 'class_metrics' in results:
+            class_metrics = results['class_metrics']
+            for class_name, metrics in class_metrics.items():
+                if isinstance(metrics, dict):
+                    for metric, value in metrics.items():
+                        if isinstance(value, (int, float)):
+                            summary_data.append({
+                                'Model': model_name,
+                                'Category': f'Class_{class_name}',
+                                'Metric': metric,
+                                'Value': value
+                            })
+        
+        # Face analysis metrics
+        if 'face_analysis' in results and results['face_analysis']:
+            face_analysis = results['face_analysis']
+            for category, metrics in face_analysis.items():
+                if isinstance(metrics, dict):
+                    for metric, value in metrics.items():
+                        if isinstance(value, (int, float)):
+                            summary_data.append({
+                                'Model': model_name,
+                                'Category': f'FaceAnalysis_{category}',
+                                'Metric': metric,
+                                'Value': value
+                            })
+        
+        df = pd.DataFrame(summary_data)
+        df.to_csv(csv_path, index=False)
+        print(f"📊 Summary CSV saved: {csv_path}")
+        
+        # 3. Save confusion matrices as CSV
+        if 'confusion_matrices' in results:
+            for cm_name, cm in results['confusion_matrices'].items():
+                if hasattr(cm, 'shape') and len(cm.shape) == 2:
+                    cm_path = os.path.join(results_dir, f"{safe_model_name}_confusion_matrix_{cm_name}.csv")
+                    cm_df = pd.DataFrame(cm, 
+                                       index=[f"True_{cls}" for cls in self.class_names],
+                                       columns=[f"Pred_{cls}" for cls in self.class_names])
+                    cm_df.to_csv(cm_path)
+                    print(f"🔲 Confusion matrix saved: {cm_path}")
+        
+        # 4. Save visualizations if requested
+        if save_visualizations:
+            try:
+                viz_path = os.path.join(results_dir, f"{safe_model_name}_visualization")
+                # Create a simple visualization without complex dependencies
+                self._create_simple_visualization(model_name, viz_path)
+                print(f"📈 Visualizations saved: {viz_path}.png")
+            except Exception as e:
+                print(f"⚠️ Could not save visualizations: {e}")
+        
+        return {
+            'json_path': json_path,
+            'csv_path': csv_path,
+            'results_dir': results_dir
+        }
+    
+    def save_all_results(self, results_dir, save_visualizations=True):
+        """Save results for all evaluated models"""
+        
+        saved_files = {}
+        for model_name in self.results.keys():
+            saved_files[model_name] = self.save_results(
+                model_name, results_dir, save_visualizations
+            )
+        
+        # Also save a comparison summary if multiple models
+        if len(self.results) > 1:
+            try:
+                comparison_df = self.compare_models()
+                if comparison_df is not None:
+                    comp_path = os.path.join(results_dir, "model_comparison.csv")
+                    comparison_df.to_csv(comp_path, index=False)
+                    print(f"📋 Model comparison saved: {comp_path}")
+                    saved_files['comparison'] = comp_path
+            except Exception as e:
+                print(f"⚠️ Could not save model comparison: {e}")
+        
+        return saved_files
+    
+    def _create_simple_visualization(self, model_name, save_path):
+        """Create a simple visualization without complex dependencies"""
+        if model_name not in self.results:
+            return
+        
+        results = self.results[model_name]
+        
+        # Create a simple figure
+        fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+        fig.suptitle(f'Evaluation Results: {model_name}', fontsize=14)
+        
+        # 1. Overall metrics bar chart
+        overall = results['overall_metrics']
+        metrics = ['Accuracy', 'F1-Macro', 'Precision', 'Recall']
+        values = [overall['accuracy'], overall['f1_macro'], 
+                 overall['precision_macro'], overall['recall_macro']]
+        
+        axes[0].bar(metrics, values, alpha=0.7)
+        axes[0].set_title('Overall Performance')
+        axes[0].set_ylabel('Score')
+        axes[0].set_ylim(0, 1)
+        axes[0].tick_params(axis='x', rotation=45)
+        
+        # 2. Confusion matrix
+        cm = results['confusion_matrices']['overall']
+        im = axes[1].imshow(cm, interpolation='nearest', cmap=plt.cm.Blues)
+        axes[1].set_title('Confusion Matrix')
+        axes[1].set_xlabel('Predicted')
+        axes[1].set_ylabel('Actual')
+        
+        # Add text annotations to confusion matrix
+        thresh = cm.max() / 2.
+        for i in range(cm.shape[0]):
+            for j in range(cm.shape[1]):
+                axes[1].text(j, i, format(cm[i, j], 'd'),
+                           ha="center", va="center",
+                           color="white" if cm[i, j] > thresh else "black")
+        
+        plt.tight_layout()
+        plt.savefig(f'{save_path}.png', dpi=150, bbox_inches='tight')
+        plt.close()
+        
+        return f'{save_path}.png'
+
     def compare_models(self, model_names=None):
         """Compare multiple models"""
         if model_names is None:

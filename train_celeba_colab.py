@@ -386,6 +386,17 @@ class CelebATrainer:
                 # Log evaluation results
                 self.logger.log_evaluation_results(model_name, final_results)
                 
+                # Save evaluation results to files
+                try:
+                    saved_paths = self.evaluator.save_results(
+                        model_name, 
+                        self.config['results_dir'], 
+                        save_visualizations=True
+                    )
+                    self.logger.info(f"📁 Results saved for {model_name}: {saved_paths}")
+                except Exception as save_error:
+                    self.logger.error(f"Failed to save results for {model_name}: {save_error}")
+                
             except Exception as e:
                 self.logger.error(f"Training failed for model {model_name}", error=e)
                 print(f"🚨 DETAILED ERROR for {model_name}:")
@@ -441,11 +452,45 @@ class CelebATrainer:
         # Log training completion
         self.logger.log_training_complete(best_model_name, best_f1, total_time)
         
+        # Save comprehensive results summary for all models
+        try:
+            self.logger.info("📊 Saving comprehensive results summary...")
+            summary_paths = self.evaluator.save_all_results(
+                self.config['results_dir'], 
+                save_visualizations=True
+            )
+            self.logger.info(f"📁 All results saved to: {self.config['results_dir']}")
+            
+            # Create final summary report
+            summary_file = os.path.join(self.config['results_dir'], 'training_summary.json')
+            training_summary = {
+                'experiment_info': {
+                    'best_model': best_model_name,
+                    'best_f1_score': best_f1,
+                    'total_training_time_hours': total_time / 3600,
+                    'total_models_trained': len(results),
+                    'models_evaluated': list(results.keys())
+                },
+                'model_results': {name: info['results'] for name, info in results.items()},
+                'training_config': self.config,
+                'saved_files': summary_paths
+            }
+            
+            with open(summary_file, 'w') as f:
+                import json
+                json.dump(training_summary, f, indent=2, default=str)
+            
+            self.logger.info(f"📄 Training summary saved: {summary_file}")
+            
+        except Exception as save_error:
+            self.logger.error(f"Failed to save comprehensive results summary: {save_error}")
+        
         self.logger.info(f"\n🎉 CELEBA COLAB TRAINING COMPLETED!")
         self.logger.info(f"⏱️ Total training time: {total_time/3600:.2f} hours")
         self.logger.info(f"🏆 Best model: {best_model_name}")
         self.logger.info(f"📄 Best F1-score: {best_f1:.4f}")
         self.logger.info("👤 Face-aware processing: 100% utilized (all CelebA images have faces)")
+        self.logger.info(f"📂 Results directory: {self.config['results_dir']}")
         
         return results
 
