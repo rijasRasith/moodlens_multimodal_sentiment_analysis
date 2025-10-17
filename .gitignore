@@ -195,3 +195,139 @@ mlruns/
 
 # Hugging Face cache
 .cache/huggingface/
+
+#########################################
+# SELECTIVE PUBLIC REPOSITORY STRATEGY
+#########################################
+# This section protects proprietary implementations
+# while allowing public sharing of basic components.
+# Based on PUBLIC_REPOSITORY_STRATEGY.md
+
+# 🔒 PROPRIETARY ADVANCED IMPLEMENTATIONS
+#########################################
+
+# Enhanced Models & Architecture (Core IP)
+src/models/enhanced_multimodal_model.py
+src/models/enhanced_image_model.py
+
+# Advanced Training Infrastructure
+train_celeba_colab.py
+colab_setup.py
+mount_drive_helper.py
+
+# Proprietary Dataset Handlers
+src/dataset_generators/enhanced_multimodal_dataset.py
+src/dataset_generators/large_scale_dataset.py
+
+# Advanced Evaluation & Analytics
+src/evaluation/comprehensive_evaluation.py
+src/utils/logging_utils.py
+
+# Face Detection & Preprocessing (Proprietary)
+src/preprocessing/
+
+# 🔒 TRAINING DATA & RESULTS
+#########################################
+
+# CelebA Dataset & Processed Data
+data/celeba/
+data/processed/
+*.txt
+*.csv
+!requirements*.txt
+!LICENSE
+
+# Training Outputs & Model Weights
+celeba_training_output/
+enhanced_training_output/
+training_logs/
+results/
+*.pth
+*.pkl
+*.bin
+*.safetensors
+checkpoints/
+saved_models/
+
+# Experimental Results & Logs
+logs.txt
+*.log
+wandb/
+tensorboard_logs/
+mlruns/
+
+# 🔒 UI IMPLEMENTATIONS (Frontend/HF)
+#########################################
+
+# Complete Frontend Implementation (Next.js)
+frontend/
+
+# HuggingFace Space Files (Demo Apps)
+hf_space_files/
+
+# 🔒 CLOUD & DEPLOYMENT
+#########################################
+
+# Google Colab Specific Files
+*.ipynb
+.colab/
+drive/
+
+# Cloud Configuration & Keys
+.env*
+!.env.example
+secrets/
+config/
+deployment/
+
+# 🔒 LARGE FILES & MEDIA
+#########################################
+
+# Image Datasets & Media
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.webp
+*.svg
+*.tiff
+*.ico
+*.heic
+*.heif
+data/images/
+images/
+img_align_celeba/
+
+# Video Files
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.wmv
+*.flv
+*.webm
+*.m4v
+
+# 🔒 DOCUMENTATION STRATEGY
+#########################################
+
+# Advanced Documentation (Keep Private)
+RESEARCH_PAPER_*
+ENHANCED_USAGE_GUIDE.md
+LARGE_SCALE_SETUP.md
+LOGGING_IMPLEMENTATION_GUIDE.md
+TPU_GPU_SETUP_GUIDE.md
+FRONTEND_IMPLEMENTATION_SUMMARY.md
+
+# Keep basic documentation public:
+# ✅ README.md (public version)
+# ✅ CELEBA_README.md (dataset info)
+# ✅ PUBLIC_REPOSITORY_STRATEGY.md
+# ✅ CLEANUP_SUMMARY.md
+# ✅ RESULTS_INTERPRETATION_GUIDE.md
+# ✅ LICENSE
+
+#########################################
+# END SELECTIVE SHARING STRATEGY
+#########################################
